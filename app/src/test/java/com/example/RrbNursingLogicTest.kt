@@ -931,9 +931,13 @@ class RrbNursingLogicTest {
             assertEquals(spotterCount, rrbQuestions.count { it.question.isImageBased })
             assertTrue(rrbQuestions.count { it.question.isPredictedMock } == 500)
 
-            // NORCET contains all 320 dedicated N_* questions + shared Nursing & GK/Aptitude (excluding Railways)
+            // NORCET contains all 320 baseline N_* questions + 300 N_EXP_* expansion PYQs + shared Nursing & GK/Aptitude (excluding Railways)
             val dedicatedNorcet = norcetQuestions.filter { it.id.startsWith("N_") }
-            assertEquals(320, dedicatedNorcet.size)
+            val baselineNorcet = dedicatedNorcet.filterNot { it.id.startsWith("N_EXP_") }
+            val expansionNorcet = dedicatedNorcet.filter { it.id.startsWith("N_EXP_") }
+            assertEquals(320, baselineNorcet.size)
+            assertEquals(300, expansionNorcet.size)
+            assertEquals(620, dedicatedNorcet.size)
             assertTrue(norcetQuestions.size > 9000)
             assertTrue(norcetQuestions.none { it.question.subject == "Railways" })
 
