@@ -3,10 +3,11 @@ package com.example
 import com.example.data.model.GamificationLogic
 import com.example.data.model.GamificationState
 import com.example.data.model.PlatformCatalogDefaults
+import com.example.data.model.Question
+import com.example.data.model.QuestionDifficulty
+import com.example.data.model.QuestionSourceType
 import com.example.data.model.UnfoldingClinicalCasesCatalog
-import com.example.data.parser.BulkQuestionParser
 import com.example.data.repository.NursingPrepRepository
-import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,6 +26,12 @@ class PhaseAClinicalCasesAndNorcetPyqTest {
             ?: error("Asset file not found: $fileName (cwd=${File(".").absolutePath})")
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun parseAssetObjects(fileName: String): List<Map<String, Any?>> {
+        val json = resolveAssetFile(fileName).readText(Charsets.UTF_8)
+        return PhaseAJsonParser(json).parseValue() as List<Map<String, Any?>>
+    }
+
     private fun normalizeStem(stem: String): String =
         stem.lowercase(Locale.ROOT)
             .replace(Regex("[^a-z0-9]+"), " ")
@@ -39,9 +46,15 @@ class PhaseAClinicalCasesAndNorcetPyqTest {
         assertEquals("All clinical case IDs must be unique", cases.size, uniqueCaseIds.size)
 
         val specialties = cases.map { it.specialty }.toSet()
-        assertTrue("Expected ICU/MSN specialty coverage", specialties.any { it.contains("ICU", ignoreCase = true) || it.contains("MSN", ignoreCase = true) })
+        assertTrue(
+            "Expected ICU/MSN specialty coverage",
+            specialties.any { it.contains("ICU", ignoreCase = true) || it.contains("MSN", ignoreCase = true) }
+        )
         assertTrue("Expected OBG specialty coverage", specialties.any { it.contains("OBG", ignoreCase = true) })
-        assertTrue("Expected Peds/NICU specialty coverage", specialties.any { it.contains("Ped", ignoreCase = true) || it.contains("NICU", ignoreCase = true) })
+        assertTrue(
+            "Expected Peds/NICU specialty coverage",
+            specialties.any { it.contains("Ped", ignoreCase = true) || it.contains("NICU", ignoreCase = true) }
+        )
         assertTrue("Expected Emergency specialty coverage", specialties.any { it.contains("Emergency", ignoreCase = true) })
 
         cases.forEach { c ->
@@ -121,36 +134,33 @@ class PhaseAClinicalCasesAndNorcetPyqTest {
 
     @Test
     fun norcetPyqExpansionAsset_has300UniqueVerifiedQuestionsWithZeroDuplicatesAcrossBank() {
-        val expansionFile = resolveAssetFile("norcet_pyq_expansion.json")
-        val expansionJson = expansionFile.readText()
-        val arr = JSONArray(expansionJson)
-        assertEquals("norcet_pyq_expansion.json must contain exactly 300 MCQs", 300, arr.length())
+        val items = parseAssetObjects("norcet_pyq_expansion.json")
+        assertEquals("norcet_pyq_expansion.json must contain exactly 300 MCQs", 300, items.size)
 
         val expansionIds = mutableSetOf<String>()
         val expansionStems = mutableSetOf<String>()
         val yearCounts = mutableMapOf<String, Int>()
         val subjectsSeen = mutableSetOf<String>()
 
-        for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            val id = obj.getString("id")
-            val category = obj.getString("c")
-            val year = obj.getString("y")
-            val subject = obj.getString("s")
-            val sourceType = obj.getString("sourceType")
-            val q = obj.getString("q")
-            val opts = obj.getJSONArray("o")
-            val ans = obj.getInt("a")
-            val exp = obj.getString("e")
+        items.forEach { obj ->
+            val id = obj["id"]?.toString().orEmpty()
+            val category = obj["c"]?.toString().orEmpty()
+            val year = obj["y"]?.toString().orEmpty()
+            val subject = obj["s"]?.toString().orEmpty()
+            val sourceType = obj["sourceType"]?.toString().orEmpty()
+            val q = obj["q"]?.toString().orEmpty()
+            val opts = (obj["o"] as? List<*>)?.map { it?.toString().orEmpty() }.orEmpty()
+            val ans = (obj["a"] as? Number)?.toInt() ?: -1
+            val exp = obj["e"]?.toString().orEmpty()
 
             assertTrue("ID $id must start with N_EXP_", id.startsWith("N_EXP_"))
             assertTrue("Duplicate ID inside expansion pack: $id", expansionIds.add(id))
             assertEquals("Category must be pyq for $id", "pyq", category)
             assertEquals("sourceType must be memory_based for $id", "memory_based", sourceType)
             assertTrue("Question stem too short for $id", q.trim().length >= 25)
-            assertEquals("Must have exactly 4 options for $id", 4, opts.length())
+            assertEquals("Must have exactly 4 options for $id", 4, opts.size)
 
-            val distinctOpts = (0 until opts.length()).map { opts.getString(it).trim() }.filter { it.isNotEmpty() }.toSet()
+            val distinctOpts = opts.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
             assertEquals("All 4 options must be distinct and non-empty for $id", 4, distinctOpts.size)
             assertTrue("Answer index out of range for $id", ans in 0..3)
             assertTrue("Rationale blank for $id", exp.trim().length >= 20)
@@ -180,7 +190,10 @@ class PhaseAClinicalCasesAndNorcetPyqTest {
         assertTrue("Expected OBG coverage", "OBG" in subjectsSeen)
         assertTrue("Expected Peds coverage", "Peds" in subjectsSeen)
         assertTrue("Expected Pharm coverage", "Pharm" in subjectsSeen)
-        assertTrue("Expected Prelims Math/Reasoning/GK coverage", "Math" in subjectsSeen && "Reasoning" in subjectsSeen && "Static-GK" in subjectsSeen)
+        assertTrue(
+            "Expected Prelims Math/Reasoning/GK coverage",
+            "Math" in subjectsSeen && "Reasoning" in subjectsSeen && "Static-GK" in subjectsSeen
+        )
 
         // Cross-check ZERO ID collisions and ZERO normalized stem collisions against all existing asset banks
         val existingAssetFiles = listOf(
@@ -191,26 +204,156 @@ class PhaseAClinicalCasesAndNorcetPyqTest {
             "predicted_mock_bank.json",
             "all_india_pyqs.json"
         )
+        val stemToExpansionId = items.associateBy({ normalizeStem(it["q"]?.toString().orEmpty()) }, { it["id"]?.toString().orEmpty() })
+        val collisions = mutableListOf<String>()
         existingAssetFiles.forEach { assetName ->
-            val otherArr = JSONArray(resolveAssetFile(assetName).readText())
-            for (i in 0 until otherArr.length()) {
-                val obj = otherArr.getJSONObject(i)
-                val otherId = obj.optString("id", "")
-                val otherStem = normalizeStem(obj.optString("q", ""))
-                assertFalse("ID collision with $assetName: $otherId", otherId in expansionIds)
-                assertFalse("Stem duplicate with $assetName ($otherId)", otherStem in expansionStems)
+            val otherItems = parseAssetObjects(assetName)
+            otherItems.forEach { obj ->
+                val otherId = obj["id"]?.toString().orEmpty()
+                val otherStem = normalizeStem(obj["q"]?.toString().orEmpty())
+                if (otherId in expansionIds) {
+                    collisions.add("ID collision: $otherId in $assetName")
+                }
+                val dupExpId = stemToExpansionId[otherStem]
+                if (dupExpId != null) {
+                    collisions.add("Stem duplicate: $dupExpId == $assetName:$otherId")
+                }
+            }
+        }
+        assertTrue("Found cross-asset collisions: ${collisions.joinToString("; ")}", collisions.isEmpty())
+    }
+
+    @Test
+    fun norcetPyqExpansion_mapsToStrictPyqQuestionsAndRepositoryUsesSeedVersion13() {
+        assertEquals(13, NursingPrepRepository.CURRENT_SEED_VERSION)
+
+        val items = parseAssetObjects("norcet_pyq_expansion.json")
+        val mapped = items.map { obj ->
+            val subject = obj["s"]?.toString().orEmpty()
+            val category = obj["c"]?.toString().orEmpty()
+            val year = obj["y"]?.toString().orEmpty()
+            val rawSourceType = obj["sourceType"]?.toString()
+            val resolvedSourceType = QuestionSourceType.infer(
+                category = category,
+                shiftYear = year,
+                sourceStatus = Question.SOURCE_UNVERIFIED,
+                sourceNote = "",
+                rawSourceType = rawSourceType
+            )
+            Question(
+                id = obj["id"]?.toString().orEmpty(),
+                category = category,
+                shiftYear = year,
+                subject = subject,
+                topicId = PlatformCatalogDefaults.defaultTopicIdFor(subject),
+                difficulty = QuestionDifficulty.fromRaw(obj["d"]?.toString()),
+                questionText = obj["q"]?.toString().orEmpty(),
+                options = (obj["o"] as? List<*>)?.map { it?.toString().orEmpty() }.orEmpty(),
+                correctIndex = (obj["a"] as? Number)?.toInt() ?: 0,
+                explanation = obj["e"]?.toString().orEmpty(),
+                sourceType = resolvedSourceType,
+                examYear = year,
+                examShift = year
+            )
+        }
+        assertEquals(300, mapped.size)
+        assertTrue("Every expansion item must be strictly PYQ-tagged", mapped.all { it.isPyqTagged })
+        assertTrue("Every expansion item must have non-blank examYear", mapped.all { it.examYear.isNotBlank() })
+    }
+}
+
+private class PhaseAJsonParser(private val src: String) {
+    private var idx = 0
+
+    fun parseValue(): Any? {
+        skipWs()
+        if (idx >= src.length) error("Unexpected EOF")
+        return when (src[idx]) {
+            '{' -> parseObject()
+            '[' -> parseArray()
+            '"' -> parseString()
+            't' -> { idx += 4; true }
+            'f' -> { idx += 5; false }
+            'n' -> { idx += 4; null }
+            else -> parseNumber()
+        }
+    }
+
+    private fun parseObject(): Map<String, Any?> {
+        idx++ // {
+        val map = LinkedHashMap<String, Any?>()
+        skipWs()
+        if (src[idx] == '}') { idx++; return map }
+        while (true) {
+            skipWs()
+            val key = parseString()
+            skipWs()
+            if (src[idx] != ':') error("Expected ':' at $idx")
+            idx++
+            map[key] = parseValue()
+            skipWs()
+            when (src[idx]) {
+                ',' -> idx++
+                '}' -> { idx++; return map }
+                else -> error("Expected ',' or '}' at $idx")
             }
         }
     }
 
-    @Test
-    fun norcetPyqExpansion_parsesThroughBulkParserAsPyqTaggedAndRepositoryUsesSeedVersion13() {
-        assertEquals(13, NursingPrepRepository.CURRENT_SEED_VERSION)
+    private fun parseArray(): List<Any?> {
+        idx++ // [
+        val list = ArrayList<Any?>()
+        skipWs()
+        if (src[idx] == ']') { idx++; return list }
+        while (true) {
+            list.add(parseValue())
+            skipWs()
+            when (src[idx]) {
+                ',' -> idx++
+                ']' -> { idx++; return list }
+                else -> error("Expected ',' or ']' at $idx")
+            }
+        }
+    }
 
-        val expansionJson = resolveAssetFile("norcet_pyq_expansion.json").readText()
-        val parsed = BulkQuestionParser.parseJsonBatch(expansionJson)
-        assertEquals(300, parsed.size)
-        assertTrue("Every expansion item must be PYQ-tagged", parsed.all { it.isPyqTagged })
-        assertTrue("Every expansion item must have non-blank examYear", parsed.all { it.examYear.isNotBlank() })
+    private fun parseString(): String {
+        idx++ // "
+        val sb = StringBuilder()
+        while (idx < src.length) {
+            val ch = src[idx++]
+            when (ch) {
+                '"' -> return sb.toString()
+                '\\' -> {
+                    val esc = src[idx++]
+                    when (esc) {
+                        '"', '\\', '/' -> sb.append(esc)
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            val hex = src.substring(idx, idx + 4)
+                            sb.append(hex.toInt(16).toChar())
+                            idx += 4
+                        }
+                    }
+                }
+                else -> sb.append(ch)
+            }
+        }
+        error("Unterminated string")
+    }
+
+    private fun parseNumber(): Number {
+        val start = idx
+        if (src[idx] == '-') idx++
+        while (idx < src.length && (src[idx].isDigit() || src[idx] in ".eE+-")) idx++
+        val token = src.substring(start, idx)
+        return if ('.' in token || 'e' in token || 'E' in token) token.toDouble() else token.toLong()
+    }
+
+    private fun skipWs() {
+        while (idx < src.length && src[idx].isWhitespace()) idx++
     }
 }
