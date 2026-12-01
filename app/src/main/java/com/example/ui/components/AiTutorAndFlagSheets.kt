@@ -241,7 +241,7 @@ fun AiClinicalTutorSheet(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (elapsedSec >= 7) {
+                                if (elapsedSec >= 18) {
                                     OutlinedButton(
                                         onClick = onRetry,
                                         shape = RoundedCornerShape(10.dp),

@@ -58,14 +58,34 @@ sealed interface AiStreamEvent {
  * 1. Uses gemini-3.8-flash as primary (with automatic fallback to gemini-3.5-flash-lite).
  * 2. Does NOT set a tiny maxOutputTokens cap (Gemini 3.x thinking tokens count toward
  *    maxOutputTokens; capping at ~550 starves responses and produces empty output).
- * 3. Lets Firebase.ai acquire App Check tokens natively instead of running a blocking
- *    double-attestation preflight; only force-refreshes App Check once if the backend
- *    actually rejects the token with an App Check / 403 error.
+ * 3. Acquires App Check tokens cleanly via cached getAppCheckToken(false) so Firebase.ai reuses
+ *    the exact cached token without duplicate attestation requests; automatically recovers from
+ *    stale in-memory RetryManager "Too many attempts." lockouts via a cooldown-guarded provider
+ *    reset, and never masks real underlying attestation errors with force-refresh backoff.
  * 4. Streams via generateContentStream() with a 60s realistic timeout and falls back cleanly
  *    to unary generateContent() / backup model if SSE is buffered or primary model is busy.
  * 5. Preserves CancellationException and surfaces real error details to UI state.
  */
-class ClinEdgeAiTutorService {
+class ClinEdgeAiTutorService internal constructor(
+    private val fetchAppCheckToken: suspend (forceRefresh: Boolean) -> String = { forceRefresh ->
+        withTimeout(APP_CHECK_RETRY_REFRESH_TIMEOUT_MS) {
+            FirebaseAppCheck.getInstance().getAppCheckToken(forceRefresh).await().token
+        }
+    },
+    private val resetAppCheckProvider: () -> Boolean = { resetRecaptchaProviderIfAllowed() },
+    private val cooldownRemainingSecondsProvider: () -> Int = { computeRecaptchaResetCooldownRemainingSeconds() },
+    private val providerModeProvider: () -> String = { activeAppCheckProviderMode }
+) {
+    constructor() : this(
+        fetchAppCheckToken = { forceRefresh ->
+            withTimeout(APP_CHECK_RETRY_REFRESH_TIMEOUT_MS) {
+                FirebaseAppCheck.getInstance().getAppCheckToken(forceRefresh).await().token
+            }
+        },
+        resetAppCheckProvider = { resetRecaptchaProviderIfAllowed() },
+        cooldownRemainingSecondsProvider = { computeRecaptchaResetCooldownRemainingSeconds() },
+        providerModeProvider = { activeAppCheckProviderMode }
+    )
 
     private val explanationCache: MutableMap<String, String> = Collections.synchronizedMap(
         object : LinkedHashMap<String, String>(MAX_CACHE_ENTRIES, 0.75f, true) {
@@ -266,9 +286,11 @@ class ClinEdgeAiTutorService {
     }.flowOn(Dispatchers.IO)
 
     /**
-     * Calls Firebase.ai directly (letting Firebase SDK attach App Check tokens natively).
-     * Only if the backend rejects the request with an App Check / 403 attestation failure,
-     * force-refreshes App Check once and retries. Always surfaces real errors transparently.
+     * Ensures a valid cached App Check token is available (zero extra network calls when cached;
+     * single attestation exchange when uncached, which Firebase.ai immediately reuses from cache).
+     * If Firebase App Check's internal RetryManager is locked out with "Too many attempts." from
+     * an earlier cold-start/offline call, performs a cooldown-guarded provider reset once and
+     * retries cleanly without hammering getAppCheckToken(true).
      */
     private suspend fun executeWithAppCheckRecovery(
         prompt: String,
@@ -277,14 +299,28 @@ class ClinEdgeAiTutorService {
         onStatus: suspend (String) -> Unit,
         onPartial: suspend (String) -> Unit
     ): String {
+        return runWithAppCheckRecovery(
+            onStatus = onStatus,
+            executeCall = {
+                executeModelWithFallback(
+                    prompt = prompt,
+                    primaryModel = primaryModel,
+                    fallbackModel = fallbackModel,
+                    onStatus = onStatus,
+                    onPartial = onPartial
+                )
+            }
+        )
+    }
+
+    internal suspend fun runWithAppCheckRecovery(
+        onStatus: suspend (String) -> Unit,
+        executeCall: suspend () -> String
+    ): String {
+        ensureAppCheckTokenReady(onStatus)
+
         return try {
-            executeModelWithFallback(
-                prompt = prompt,
-                primaryModel = primaryModel,
-                fallbackModel = fallbackModel,
-                onStatus = onStatus,
-                onPartial = onPartial
-            )
+            executeCall()
         } catch (e: CancellationException) {
             if (e is TimeoutCancellationException) {
                 Log.e(TAG, "AI Tutor generation timed out", e)
@@ -297,43 +333,74 @@ class ClinEdgeAiTutorService {
                 throw mapFriendlyError(e)
             }
 
-            Log.w(TAG, "App Check error on first attempt (${e.message}); attempting one force-refresh retry.")
-            onStatus("Refreshing app verification token...")
-            val refreshErr = tryForceRefreshAppCheckToken()
-            if (refreshErr != null) {
-                Log.e(TAG, "App Check force-refresh failed", refreshErr)
-                throw buildAppCheckDiagnosticError(refreshErr)
+            if (isAppCheckBackoffError(e)) {
+                Log.w(TAG, "App Check backoff encountered during AI call (${e.message}); attempting provider reset.")
+                if (resetAppCheckProvider()) {
+                    onStatus("Resetting app verification...")
+                    val freshErr = tryAcquireAppCheckToken(forceRefresh = false)
+                    if (freshErr != null) {
+                        Log.e(TAG, "Fresh App Check token after reset failed", freshErr)
+                        throw mapTokenFailureError(freshErr, originalFallbackError = e)
+                    }
+                    return executeRetryAfterRecovery(executeCall)
+                }
+                throw buildAppCheckDiagnosticError(e)
             }
 
-            try {
-                executeModelWithFallback(
-                    prompt = prompt,
-                    primaryModel = primaryModel,
-                    fallbackModel = fallbackModel,
-                    onStatus = onStatus,
-                    onPartial = onPartial
-                )
-            } catch (retryErr: CancellationException) {
-                if (retryErr is TimeoutCancellationException) {
-                    throw IllegalStateException("AI Tutor timed out after 60 seconds. Please tap Retry.", retryErr)
-                }
-                throw retryErr
-            } catch (retryErr: Exception) {
-                Log.e(TAG, "Firebase AI retry after App Check refresh failed", retryErr)
-                if (isAppCheckError(retryErr)) {
-                    throw buildAppCheckDiagnosticError(retryErr)
-                }
-                throw mapFriendlyError(retryErr)
+            Log.w(TAG, "Backend rejected cached App Check token (${e.message}); attempting one token refresh.")
+            onStatus("Refreshing app verification token...")
+            val refreshErr = tryAcquireAppCheckToken(forceRefresh = true)
+            if (refreshErr != null) {
+                Log.e(TAG, "App Check force-refresh failed", refreshErr)
+                // Never mask the original backend App Check error with a secondary RetryManager backoff.
+                val errorToSurface = if (isAppCheckBackoffError(refreshErr)) e else refreshErr
+                throw mapTokenFailureError(errorToSurface, originalFallbackError = e)
             }
+
+            executeRetryAfterRecovery(executeCall)
         }
     }
 
-    private suspend fun tryForceRefreshAppCheckToken(): Exception? {
-        return try {
-            val tokenResult = withTimeout(APP_CHECK_RETRY_REFRESH_TIMEOUT_MS) {
-                FirebaseAppCheck.getInstance().getAppCheckToken(true).await()
+    private suspend fun ensureAppCheckTokenReady(onStatus: suspend (String) -> Unit) {
+        val firstErr = tryAcquireAppCheckToken(forceRefresh = false) ?: return
+
+        if (isAppCheckBackoffError(firstErr)) {
+            Log.w(TAG, "Detected stale App Check RetryManager lockout (${firstErr.message}); resetting provider.")
+            if (resetAppCheckProvider()) {
+                onStatus("Resetting app verification...")
+                val postResetErr = tryAcquireAppCheckToken(forceRefresh = false) ?: return
+                Log.e(TAG, "App Check attestation failed on fresh provider", postResetErr)
+                throw mapTokenFailureError(postResetErr)
             }
-            if (tokenResult.token.isBlank()) {
+            Log.w(TAG, "App Check provider reset is on cooldown; surfacing rate-limit guidance.")
+            throw buildAppCheckDiagnosticError(firstErr)
+        }
+
+        Log.e(TAG, "App Check token preflight failed", firstErr)
+        throw mapTokenFailureError(firstErr)
+    }
+
+    private suspend fun executeRetryAfterRecovery(executeCall: suspend () -> String): String {
+        return try {
+            executeCall()
+        } catch (retryErr: CancellationException) {
+            if (retryErr is TimeoutCancellationException) {
+                throw IllegalStateException("AI Tutor timed out after 60 seconds. Please tap Retry.", retryErr)
+            }
+            throw retryErr
+        } catch (retryErr: Exception) {
+            Log.e(TAG, "Firebase AI retry after App Check recovery failed", retryErr)
+            if (isAppCheckError(retryErr)) {
+                throw buildAppCheckDiagnosticError(retryErr)
+            }
+            throw mapFriendlyError(retryErr)
+        }
+    }
+
+    private suspend fun tryAcquireAppCheckToken(forceRefresh: Boolean): Exception? {
+        return try {
+            val token = fetchAppCheckToken(forceRefresh)
+            if (token.isBlank()) {
                 IllegalStateException("App Check returned an empty token.")
             } else {
                 null
@@ -347,6 +414,24 @@ class ClinEdgeAiTutorService {
         } catch (e: Exception) {
             e
         }
+    }
+
+    private fun mapTokenFailureError(
+        err: Exception,
+        originalFallbackError: Exception? = null
+    ): Exception {
+        if (isNetworkError(err)) {
+            return IllegalStateException(
+                "No stable internet connection. Check mobile data/Wi-Fi and tap Retry.",
+                err
+            )
+        }
+        val chosen = if (isAppCheckBackoffError(err) && originalFallbackError != null && !isAppCheckBackoffError(originalFallbackError)) {
+            originalFallbackError
+        } else {
+            err
+        }
+        return buildAppCheckDiagnosticError(chosen)
     }
 
     private suspend fun executeModelWithFallback(
@@ -502,15 +587,22 @@ class ClinEdgeAiTutorService {
         throw firstError ?: IllegalStateException("AI Tutor returned an empty response. Please tap Retry.")
     }
 
-    private fun isAppCheckError(e: Throwable): Boolean {
+    internal fun isAppCheckBackoffError(e: Throwable): Boolean {
+        val raw = collectErrorMessages(e)
+        return raw.contains("too many attempts", ignoreCase = true) ||
+            raw.contains("throttl", ignoreCase = true)
+    }
+
+    internal fun isAppCheckError(e: Throwable): Boolean {
         val raw = collectErrorMessages(e)
         return raw.contains("app check", ignoreCase = true) ||
             raw.contains("attestation", ignoreCase = true) ||
             raw.contains("recaptcha", ignoreCase = true) ||
-            raw.contains("firebase app check token is invalid", ignoreCase = true)
+            raw.contains("firebase app check token is invalid", ignoreCase = true) ||
+            isAppCheckBackoffError(e)
     }
 
-    private fun isNetworkError(e: Throwable): Boolean {
+    internal fun isNetworkError(e: Throwable): Boolean {
         val raw = collectErrorMessages(e)
         return raw.contains("unable to resolve host", ignoreCase = true) ||
             raw.contains("failed to connect", ignoreCase = true) ||
@@ -534,12 +626,19 @@ class ClinEdgeAiTutorService {
         return sb.toString()
     }
 
-    private fun buildAppCheckDiagnosticError(e: Exception): Exception {
-        val detail = collectErrorMessages(e).take(220)
-        val mode = activeAppCheckProviderMode.ifBlank { "uninitialized" }
-        val suffix = if (detail.isNotBlank()) ": $detail" else ""
+    internal fun buildAppCheckDiagnosticError(e: Exception): Exception {
+        val cleanDetail = collectErrorMessages(e).take(220).trimEnd('.', ' ')
+        val mode = providerModeProvider().ifBlank { "uninitialized" }
+        if (isAppCheckBackoffError(e)) {
+            val waitSec = cooldownRemainingSecondsProvider().coerceAtLeast(15)
+            return IllegalStateException(
+                "App verification is temporarily rate-limited ($mode). Wait about $waitSec seconds (and disable any VPN/ad-blocker), then tap Retry.",
+                e
+            )
+        }
+        val suffix = if (cleanDetail.isNotBlank()) ": $cleanDetail" else ""
         return IllegalStateException(
-            "App verification failed ($mode)$suffix. Disable any VPN/ad-blocker, ensure Google Play Services is updated, and tap Retry.",
+            "App verification failed ($mode)$suffix. Check your internet connection, disable any VPN/ad-blocker, ensure Google Play Services is updated, and tap Retry.",
             e
         )
     }

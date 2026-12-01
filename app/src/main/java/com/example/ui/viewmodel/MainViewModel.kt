@@ -558,6 +558,7 @@ class MainViewModel(
     private var aiTutorSelectedOptionIndex: Int? = null
     private var aiTutorLastFollowUp: String? = null
     private var aiTutorLastExplanation: String? = null
+    private var aiTutorLastOptionByOptionMode: Boolean = false
     private var aiTutorJob: Job? = null
 
     private val _aiTutorState = MutableStateFlow<AiTutorUiState>(AiTutorUiState.Idle)
@@ -5137,6 +5138,7 @@ class MainViewModel(
         aiTutorSelectedOptionIndex = selectedOptionIndex
         aiTutorLastFollowUp = null
         aiTutorLastExplanation = null
+        aiTutorLastOptionByOptionMode = false
         _aiTutorQuestion.value = item.question
         runAiTutorStream(followUpPrompt = null, optionByOptionMode = false)
     }
@@ -5151,6 +5153,7 @@ class MainViewModel(
         aiTutorSelectedOptionIndex = selectedOptionIndex
         aiTutorLastFollowUp = null
         aiTutorLastExplanation = null
+        aiTutorLastOptionByOptionMode = true
         _aiTutorQuestion.value = item.question
         runAiTutorStream(followUpPrompt = null, optionByOptionMode = true)
     }
@@ -5164,7 +5167,10 @@ class MainViewModel(
 
     fun retryAiTutor() {
         if (_aiTutorQuestion.value == null) return
-        runAiTutorStream(followUpPrompt = aiTutorLastFollowUp)
+        runAiTutorStream(
+            followUpPrompt = aiTutorLastFollowUp,
+            optionByOptionMode = aiTutorLastOptionByOptionMode && aiTutorLastFollowUp.isNullOrBlank()
+        )
     }
 
     fun closeAiTutor() {
@@ -5175,6 +5181,7 @@ class MainViewModel(
         aiTutorSelectedOptionIndex = null
         aiTutorLastFollowUp = null
         aiTutorLastExplanation = null
+        aiTutorLastOptionByOptionMode = false
     }
 
     private fun runAiTutorStream(

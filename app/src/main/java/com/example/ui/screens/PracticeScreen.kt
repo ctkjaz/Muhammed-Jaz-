@@ -271,26 +271,33 @@ fun PracticeScreen(
                                     .testTag("neg_marking_toggle")
                             ) {
                                 Text(
-                                    text = if (negativeMarking) "-$negLabel" else "No Neg",
+                                    text = if (negativeMarking) "Neg -$negLabel" else "No Neg",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                                     fontWeight = FontWeight.Bold,
                                     color = if (negativeMarking) editorial.wrongText else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                                 )
                             }
                         }
 
+                        val scoreColor = when {
+                            sNet > 0.001 -> editorial.correctText
+                            sNet < -0.001 -> editorial.wrongText
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                        val scoreSign = if (sNet > 0.001) "+" else ""
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = editorial.elevatedSurface,
-                            border = BorderStroke(1.dp, editorial.borderSubtle)
+                            border = BorderStroke(1.dp, editorial.borderSubtle),
+                            modifier = Modifier.testTag("practice_net_score_chip")
                         ) {
                             Text(
-                                text = String.format(Locale.US, "%.2f", sNet),
+                                text = "Net $scoreSign${String.format(Locale.US, "%.2f", sNet)}",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = scoreColor,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                             )
                         }
                     }
