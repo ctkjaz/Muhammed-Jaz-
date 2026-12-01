@@ -224,8 +224,8 @@ class PhaseAClinicalCasesAndNorcetPyqTest {
     }
 
     @Test
-    fun norcetPyqExpansion_mapsToStrictPyqQuestionsAndRepositoryUsesSeedVersion13() {
-        assertEquals(13, NursingPrepRepository.CURRENT_SEED_VERSION)
+    fun norcetPyqExpansion_mapsToStrictPyqQuestionsAndRepositoryUsesSeedVersion13OrHigher() {
+        assertTrue(NursingPrepRepository.CURRENT_SEED_VERSION >= 13)
 
         val items = parseAssetObjects("norcet_pyq_expansion.json")
         val mapped = items.map { obj ->

@@ -237,13 +237,14 @@ fun RrbNursingApp(vm: MainViewModel) {
         val isSpecialtyTracksOpen by vm.isSpecialtyTracksOpen.collectAsStateWithLifecycle()
         val isFlashcardStudioOpen by vm.isFlashcardStudioOpen.collectAsStateWithLifecycle()
         val isClinicalCasesOpen by vm.isClinicalCasesOpen.collectAsStateWithLifecycle()
+        val isDrugLabStudioOpen by vm.isDrugLabStudioOpen.collectAsStateWithLifecycle()
         val isGrandTestHubOpen by vm.isGrandTestHubOpen.collectAsStateWithLifecycle()
         val subjectChaptersNav by vm.subjectChaptersNav.collectAsStateWithLifecycle()
 
         val inSubScreen = isSettingsOpen || isProfileOpen || isPlansOpen || isAdminOpen ||
             isNotificationsOpen || isDoubtBoxOpen || isClinicalToolsOpen || isEcgStudioOpen ||
             isIbqHubOpen || isSpecialtyTracksOpen || isFlashcardStudioOpen ||
-            isClinicalCasesOpen || isGrandTestHubOpen || subjectChaptersNav != null
+            isClinicalCasesOpen || isDrugLabStudioOpen || isGrandTestHubOpen || subjectChaptersNav != null
 
         val signedInAccount = vm.signedInAccount
         val snackbarHostState = remember { SnackbarHostState() }
@@ -521,6 +522,7 @@ fun RrbNursingApp(vm: MainViewModel) {
                                     isSpecialtyTracksOpen = isSpecialtyTracksOpen,
                                     isFlashcardStudioOpen = isFlashcardStudioOpen,
                                     isClinicalCasesOpen = isClinicalCasesOpen,
+                                    isDrugLabStudioOpen = isDrugLabStudioOpen,
                                     isGrandTestHubOpen = isGrandTestHubOpen,
                                     isPlansOpen = isPlansOpen,
                                     isSettingsOpen = isSettingsOpen,

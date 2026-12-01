@@ -596,6 +596,12 @@ class MainViewModel(
     private val _isClinicalCasesOpen = MutableStateFlow(false)
     val isClinicalCasesOpen: StateFlow<Boolean> = _isClinicalCasesOpen.asStateFlow()
 
+    private val _isDrugLabStudioOpen = MutableStateFlow(false)
+    val isDrugLabStudioOpen: StateFlow<Boolean> = _isDrugLabStudioOpen.asStateFlow()
+
+    private val _drugLabStudioInitialTab = MutableStateFlow(0)
+    val drugLabStudioInitialTab: StateFlow<Int> = _drugLabStudioInitialTab.asStateFlow()
+
     val completedClinicalCaseIds: StateFlow<Set<String>> = settings.completedClinicalCaseIds
 
     // ------------------------------------------------------------------------
@@ -1960,6 +1966,7 @@ class MainViewModel(
         _isSpecialtyTracksOpen.value = false
         _isFlashcardStudioOpen.value = false
         _isClinicalCasesOpen.value = false
+        _isDrugLabStudioOpen.value = false
         _isGrandTestHubOpen.value = false
     }
 
@@ -2095,6 +2102,16 @@ class MainViewModel(
 
     fun closeClinicalCases() {
         _isClinicalCasesOpen.value = false
+    }
+
+    fun openDrugLabStudio(initialTab: Int = 0) {
+        closeAllOverlayScreens()
+        _drugLabStudioInitialTab.value = initialTab.coerceIn(0, 2)
+        _isDrugLabStudioOpen.value = true
+    }
+
+    fun closeDrugLabStudio() {
+        _isDrugLabStudioOpen.value = false
     }
 
     fun recordClinicalCaseCompleted(caseId: String, correctStages: Int, totalStages: Int) {

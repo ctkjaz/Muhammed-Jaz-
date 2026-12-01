@@ -70,6 +70,7 @@ import com.example.ui.screens.ClinicalToolsScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DeviceLockSupportDialog
 import com.example.ui.screens.DoubtBoxScreen
+import com.example.ui.screens.DrugLabStudioScreen
 import com.example.ui.screens.EcgLearningStudioScreen
 import com.example.ui.screens.FlashcardDeckScreen
 import com.example.ui.screens.GrandTestScreen
@@ -443,6 +444,7 @@ internal fun ClinEdgeOverlayScreenHost(
     isSpecialtyTracksOpen: Boolean,
     isFlashcardStudioOpen: Boolean,
     isClinicalCasesOpen: Boolean,
+    isDrugLabStudioOpen: Boolean,
     isGrandTestHubOpen: Boolean,
     isPlansOpen: Boolean,
     isSettingsOpen: Boolean,
@@ -468,6 +470,7 @@ internal fun ClinEdgeOverlayScreenHost(
         isSpecialtyTracksOpen -> SpecialtyTracksOverlayHost(vm = vm)
         isFlashcardStudioOpen -> FlashcardStudioOverlayHost(vm = vm)
         isClinicalCasesOpen -> UnfoldingClinicalCasesOverlayHost(vm = vm)
+        isDrugLabStudioOpen -> DrugLabStudioOverlayHost(vm = vm)
         isGrandTestHubOpen -> GrandTestOverlayHost(vm = vm)
         isPlansOpen -> PlansOverlayHost(vm = vm)
         isSettingsOpen -> SettingsOverlayHost(
@@ -604,6 +607,7 @@ private fun ClinicalToolsOverlayHost(vm: MainViewModel) {
         dailyFocusProgress = dailyFocusProgress,
         onFocusSessionCompleted = vm::recordFocusSessionCompleted,
         onOpenEcgStudio = vm::openEcgStudio,
+        onOpenDrugLabStudio = { vm.openDrugLabStudio(0) },
         onAbgPracticeAnswered = vm::recordClinicalModulePracticeAnswer
     )
 }
@@ -647,7 +651,8 @@ private fun SpecialtyTracksOverlayHost(vm: MainViewModel) {
         onOpenClinicalCalcs = { vm.openClinicalTools(0) },
         onOpenIbqHubCategory = { cat -> vm.openIbqHub(cat) },
         onOpenFlashcardStudio = vm::openFlashcardStudio,
-        onOpenClinicalCases = vm::openClinicalCases
+        onOpenClinicalCases = vm::openClinicalCases,
+        onOpenDrugLabStudio = { vm.openDrugLabStudio(0) }
     )
 }
 
@@ -659,6 +664,17 @@ private fun UnfoldingClinicalCasesOverlayHost(vm: MainViewModel) {
         completedCaseIds = completedCaseIds,
         onCaseCompleted = vm::recordClinicalCaseCompleted,
         onBack = vm::closeClinicalCases
+    )
+}
+
+@Composable
+private fun DrugLabStudioOverlayHost(vm: MainViewModel) {
+    val initialTab by vm.drugLabStudioInitialTab.collectAsStateWithLifecycle()
+
+    DrugLabStudioScreen(
+        onBack = vm::closeDrugLabStudio,
+        onPracticeAnswer = vm::recordClinicalModulePracticeAnswer,
+        initialTab = initialTab
     )
 }
 
@@ -1023,7 +1039,8 @@ private fun DashboardTabHost(vm: MainViewModel) {
         onOpenEcgStudio = vm::openEcgStudio,
         onOpenSpecialtyTracks = { vm.openSpecialtyTracks() },
         onOpenClinicalCases = vm::openClinicalCases,
-        completedClinicalCasesCount = completedClinicalCaseIds.size
+        completedClinicalCasesCount = completedClinicalCaseIds.size,
+        onOpenDrugLabStudio = { vm.openDrugLabStudio(0) }
     )
 }
 
@@ -1065,6 +1082,7 @@ private fun SubjectsTabHost(vm: MainViewModel) {
         onOpenSpecialtyTracks = { vm.openSpecialtyTracks() },
         onOpenClinicalCases = vm::openClinicalCases,
         completedClinicalCasesCount = completedClinicalCaseIds.size,
+        onOpenDrugLabStudio = { vm.openDrugLabStudio(0) },
         subscription = subscriptionState
     )
 }

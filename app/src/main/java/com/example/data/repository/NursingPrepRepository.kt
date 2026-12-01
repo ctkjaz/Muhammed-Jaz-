@@ -350,6 +350,9 @@ class NursingPrepRepository(
             val norcetPyqExpansion = loadAssetQuestions("norcet_pyq_expansion.json")
             insertQuestionBatch(norcetPyqExpansion, baseSortOrder = 32000)
 
+            val pharmaIcuExpansion = loadAssetQuestions("pharma_icu_expansion.json")
+            insertQuestionBatch(pharmaIcuExpansion, baseSortOrder = 35000)
+
             if (needsQuestions || needsRrbLinks) {
                 val rrbBaseLinks = rrbQuestions.mapIndexed { index, q ->
                     ExamQuestionLinkEntity(
@@ -561,7 +564,7 @@ class NursingPrepRepository(
     }
 
     companion object {
-        const val CURRENT_SEED_VERSION = 13
+        const val CURRENT_SEED_VERSION = 14
     }
 
     suspend fun loadFlashcards(): List<Flashcard> = withContext(Dispatchers.IO) {

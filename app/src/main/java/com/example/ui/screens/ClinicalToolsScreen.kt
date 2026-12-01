@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.MedicalInformation
+import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WarningAmber
@@ -82,6 +83,7 @@ fun ClinicalToolsScreen(
     dailyFocusProgress: DailyFocusProgress = DailyFocusProgress(),
     onFocusSessionCompleted: (FocusTimerPreset) -> Unit = {},
     onOpenEcgStudio: (() -> Unit)? = null,
+    onOpenDrugLabStudio: (() -> Unit)? = null,
     onAbgPracticeAnswered: ((String, Boolean) -> Unit)? = null
 ) {
     BackHandler(onBack = onBack)
@@ -193,6 +195,59 @@ fun ClinicalToolsScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = "Open ECG Studio",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (onOpenDrugLabStudio != null) {
+                item(key = "drug_lab_studio_launcher_banner") {
+                    Card(
+                        onClick = onOpenDrugLabStudio,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = editorial.cardSurface),
+                        border = BorderStroke(1.dp, editorial.borderSubtle),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("clinical_tools_open_drug_lab_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Medication,
+                                    contentDescription = null,
+                                    tint = editorial.acidLimeForeground,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Pocket Drug, Antidote & Panic Lab Studio",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${com.example.data.model.DrugAndCriticalLabCatalog.HIGH_ALERT_DRUGS.size} High-Alert Drugs · ${com.example.data.model.DrugAndCriticalLabCatalog.CRITICAL_LAB_VALUES.size} Panic Labs · Rapid-Fire Quiz",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = "Open Drug and Panic Lab Studio",
                                 modifier = Modifier.size(18.dp)
                             )
                         }

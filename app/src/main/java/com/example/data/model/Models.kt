@@ -678,7 +678,10 @@ object PlatformCatalogDefaults {
     }
 
     fun isVirtualSharedBankId(questionId: String): Boolean =
-        questionId.startsWith("S_") || questionId.startsWith("SP_") || questionId.startsWith("PM_")
+        questionId.startsWith("S_") ||
+            questionId.startsWith("SP_") ||
+            questionId.startsWith("PM_") ||
+            questionId.startsWith("PH_EXP_")
 
     fun isDedicatedBaselineExam(examId: String?): Boolean =
         examId == EXAM_RRB_NURSING || examId == EXAM_AIIMS_NORCET || examId == EXAM_PGIMER_NURSING

@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.rrbnursing.kptvmz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 29
-    versionName = "3.6.0"
+    versionCode = 30
+    versionName = "3.7.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -68,6 +68,10 @@ android {
       isIncludeAndroidResources = true
       all { testTask ->
         testTask.maxHeapSize = "2048m"
+        testTask.systemProperty(
+          "robolectric.dependency.repo.url",
+          "https://maven-central.storage-download.googleapis.com/maven2"
+        )
         testTask.testLogging {
           events("failed")
           exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

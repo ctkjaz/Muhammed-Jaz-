@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.QuestionAnswer
@@ -161,6 +162,7 @@ fun DashboardScreen(
     onOpenSpecialtyTracks: () -> Unit = {},
     onOpenClinicalCases: () -> Unit = {},
     completedClinicalCasesCount: Int = 0,
+    onOpenDrugLabStudio: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!state.isLoaded) {
@@ -1418,6 +1420,13 @@ fun DashboardScreen(
                             },
                             Icons.Filled.MonitorHeart
                         ) to onOpenClinicalCases
+                    )
+                    add(
+                        Triple(
+                            "Drug & Panic Lab Studio",
+                            "${com.example.data.model.DrugAndCriticalLabCatalog.HIGH_ALERT_DRUGS.size} Antidotes · ${com.example.data.model.DrugAndCriticalLabCatalog.CRITICAL_LAB_VALUES.size} Labs · Quiz",
+                            Icons.Filled.Medication
+                        ) to onOpenDrugLabStudio
                     )
                     add(
                         Triple(

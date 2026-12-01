@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -93,6 +94,7 @@ fun SubjectsHubScreen(
     onOpenSpecialtyTracks: () -> Unit = {},
     onOpenClinicalCases: () -> Unit = {},
     completedClinicalCasesCount: Int = 0,
+    onOpenDrugLabStudio: () -> Unit = {},
     subscription: SubscriptionUiState = SubscriptionUiState()
 ) {
     val editorial = MaterialTheme.editorialColors
@@ -249,6 +251,44 @@ fun SubjectsHubScreen(
                             } else {
                                 "STEMI · Sepsis · DKA · MgSO₄ · PPH · Trauma · NICU"
                             },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                onClick = onOpenDrugLabStudio,
+                shape = RoundedCornerShape(14.dp),
+                color = editorial.cardSurface,
+                border = BorderStroke(1.dp, editorial.borderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp)
+                    .testTag("subjects_drug_lab_studio_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Medication,
+                        contentDescription = null,
+                        tint = editorial.acidLimeForeground,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Pocket Drug, Antidote & Panic Lab Studio",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "${com.example.data.model.DrugAndCriticalLabCatalog.HIGH_ALERT_DRUGS.size} High-Alert Drugs · ${com.example.data.model.DrugAndCriticalLabCatalog.CRITICAL_LAB_VALUES.size} Critical Labs · Rapid Quiz",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1

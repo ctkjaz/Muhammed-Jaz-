@@ -1,13 +1,12 @@
 package com.example.data.ai
 
 import android.util.Log
-import com.example.BuildConfig
 import com.example.data.model.Question
 import com.example.data.notifications.CloudDoubt
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.appcheck.FirebaseAppCheck
@@ -26,15 +25,15 @@ import java.util.Collections
 
 private const val TAG = "ClinEdgeAiTutor"
 
-// Ultra-fast Gemini 3.x Flash-Lite for snappy 1-3s MCQ tutoring & admin draft replies,
-// with automatic fallback to Gemini 3.8 Flash if lite is temporarily unavailable.
-private const val PRIMARY_MODEL_NAME = "gemini-3.5-flash-lite"
-private const val FALLBACK_MODEL_NAME = "gemini-3.8-flash"
+// Supported Gemini 3.x models via Firebase AI Logic (zero API key required).
+// Default primary is gemini-3.8-flash per Firebase AI Logic guidance, with gemini-3.5-flash-lite fallback.
+internal const val PRIMARY_AI_MODEL_NAME = "gemini-3.8-flash"
+internal const val FALLBACK_AI_MODEL_NAME = "gemini-3.5-flash-lite"
 
-private const val APP_CHECK_PREFLIGHT_TIMEOUT_MS = 18_000L
-private const val FIRST_TOKEN_WATCHDOG_MS = 16_000L
-private const val STREAM_TOTAL_TIMEOUT_MS = 45_000L
-private const val UNARY_FALLBACK_TIMEOUT_MS = 35_000L
+private const val FIRST_TOKEN_WATCHDOG_MS = 22_000L
+private const val STREAM_TOTAL_TIMEOUT_MS = 60_000L
+private const val UNARY_TIMEOUT_MS = 60_000L
+private const val APP_CHECK_RETRY_REFRESH_TIMEOUT_MS = 20_000L
 private const val MAX_CACHE_ENTRIES = 40
 
 sealed interface AiTutorUiState {
@@ -55,14 +54,16 @@ sealed interface AiStreamEvent {
  * Firebase AI Logic clinical tutoring & admin faculty draft service.
  * Strictly uses Firebase.ai with lazy model initialization and App Check — zero API keys.
  *
- * Latency & reliability optimizations:
- * 1. Uses ultra-fast gemini-3.5-flash-lite as primary model (with gemini-3.8-flash fallback).
- * 2. Verifies/uses pre-warmed App Check token and automatically force-refreshes once if a
- *    stale or rejected App Check token is detected, surfacing the real underlying attestation
- *    error if force-refresh fails instead of masking it behind a generic 403/invalid token error.
- * 3. Runs a 16s first-token watchdog on SSE streams; if a mobile carrier proxy buffers SSE,
- *    automatically falls back to a direct unary generateContent() call.
- * 4. Caches initial MCQ explanations in memory (LRU, 40 entries) for instant 0ms re-opens.
+ * Key reliability guarantees:
+ * 1. Uses gemini-3.8-flash as primary (with automatic fallback to gemini-3.5-flash-lite).
+ * 2. Does NOT set a tiny maxOutputTokens cap (Gemini 3.x thinking tokens count toward
+ *    maxOutputTokens; capping at ~550 starves responses and produces empty output).
+ * 3. Lets Firebase.ai acquire App Check tokens natively instead of running a blocking
+ *    double-attestation preflight; only force-refreshes App Check once if the backend
+ *    actually rejects the token with an App Check / 403 error.
+ * 4. Streams via generateContentStream() with a 60s realistic timeout and falls back cleanly
+ *    to unary generateContent() / backup model if SSE is buffered or primary model is busy.
+ * 5. Preserves CancellationException and surfaces real error details to UI state.
  */
 class ClinEdgeAiTutorService {
 
@@ -95,31 +96,29 @@ class ClinEdgeAiTutorService {
     }
 
     private val primaryTutorModel: GenerativeModel by lazy {
-        buildModel(PRIMARY_MODEL_NAME, maxTokens = 550, temp = 0.3f, system = tutorSystemInstruction)
+        buildModel(PRIMARY_AI_MODEL_NAME, temp = 0.3f, system = tutorSystemInstruction)
     }
 
     private val fallbackTutorModel: GenerativeModel by lazy {
-        buildModel(FALLBACK_MODEL_NAME, maxTokens = 550, temp = 0.3f, system = tutorSystemInstruction)
+        buildModel(FALLBACK_AI_MODEL_NAME, temp = 0.3f, system = tutorSystemInstruction)
     }
 
     private val primaryAdminDraftModel: GenerativeModel by lazy {
-        buildModel(PRIMARY_MODEL_NAME, maxTokens = 450, temp = 0.25f, system = adminSystemInstruction)
+        buildModel(PRIMARY_AI_MODEL_NAME, temp = 0.25f, system = adminSystemInstruction)
     }
 
     private val fallbackAdminDraftModel: GenerativeModel by lazy {
-        buildModel(FALLBACK_MODEL_NAME, maxTokens = 450, temp = 0.25f, system = adminSystemInstruction)
+        buildModel(FALLBACK_AI_MODEL_NAME, temp = 0.25f, system = adminSystemInstruction)
     }
 
     private fun buildModel(
         modelName: String,
-        maxTokens: Int,
         temp: Float,
-        system: com.google.firebase.ai.type.Content
-    ): GenerativeModel = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+        system: Content
+    ): GenerativeModel = Firebase.ai.generativeModel(
         modelName = modelName,
         generationConfig = generationConfig {
             temperature = temp
-            maxOutputTokens = maxTokens
         },
         systemInstruction = system
     )
@@ -131,7 +130,8 @@ class ClinEdgeAiTutorService {
         followUpPrompt: String? = null,
         previousExplanation: String? = null
     ): Flow<AiStreamEvent> = flow {
-        val isInitialRequest = followUpPrompt.isNullOrBlank()
+        val cleanFollowUp = followUpPrompt?.trim().orEmpty()
+        val isInitialRequest = cleanFollowUp.isEmpty()
         val cacheKey = "${question.id}|${selectedOptionIndex ?: -1}|$activeExamName"
 
         if (isInitialRequest) {
@@ -174,12 +174,12 @@ class ClinEdgeAiTutorService {
                     appendLine("Prior summary: ${previousExplanation.take(700)}")
                 }
                 appendLine()
-                appendLine("Follow-up: ${followUpPrompt!!.trim()}")
+                appendLine("Follow-up: $cleanFollowUp")
                 appendLine("Reply concisely in 3-5 crisp bullets with direct nursing exam relevance.")
             }
         }
 
-        val finalText = executeFastStreamWithFallback(
+        val finalText = executeWithAppCheckRecovery(
             prompt = prompt,
             primaryModel = primaryTutorModel,
             fallbackModel = fallbackTutorModel,
@@ -229,7 +229,7 @@ class ClinEdgeAiTutorService {
             appendLine("- Finish with 1 short 'Nursing Priority / Exam Pearl' bullet. Keep it crisp and textbook-grounded.")
         }
 
-        val finalText = executeFastStreamWithFallback(
+        val finalText = executeWithAppCheckRecovery(
             prompt = prompt,
             primaryModel = primaryTutorModel,
             fallbackModel = fallbackTutorModel,
@@ -255,7 +255,7 @@ class ClinEdgeAiTutorService {
             appendLine("Draft a concise, accurate faculty reply:")
         }
 
-        val finalText = executeFastStreamWithFallback(
+        val finalText = executeWithAppCheckRecovery(
             prompt = prompt,
             primaryModel = primaryAdminDraftModel,
             fallbackModel = fallbackAdminDraftModel,
@@ -266,34 +266,17 @@ class ClinEdgeAiTutorService {
     }.flowOn(Dispatchers.IO)
 
     /**
-     * Ensures a fresh App Check token is available (force-refreshing once on failure or invalid-token
-     * backend rejection), then streams from the fast primary model with a first-token watchdog and
-     * direct unary fallback.
+     * Calls Firebase.ai directly (letting Firebase SDK attach App Check tokens natively).
+     * Only if the backend rejects the request with an App Check / 403 attestation failure,
+     * force-refreshes App Check once and retries. Always surfaces real errors transparently.
      */
-    private suspend fun executeFastStreamWithFallback(
+    private suspend fun executeWithAppCheckRecovery(
         prompt: String,
         primaryModel: GenerativeModel,
         fallbackModel: GenerativeModel,
         onStatus: suspend (String) -> Unit,
         onPartial: suspend (String) -> Unit
     ): String {
-        // Step 1: Verify App Check token (0ms if already pre-warmed; retries with forceRefresh=true if cold/stale)
-        if (!isAppCheckTokenWarmedUp) {
-            onStatus("Verifying secure session...")
-        }
-        val preflightError = ensureValidAppCheckToken(forceRefresh = false)
-        if (preflightError != null) {
-            // Try one forced refresh immediately to recover from a stale cached token or transient reCAPTCHA hiccup
-            onStatus("Refreshing security token...")
-            val refreshError = ensureValidAppCheckToken(forceRefresh = true)
-            if (refreshError != null) {
-                Log.e(TAG, "App Check token attestation failed even after force-refresh", refreshError)
-                throw buildAppCheckDiagnosticError(refreshError)
-            }
-        }
-
-        // Step 2: Run model request; if the backend still reports an invalid App Check token (e.g., cached
-        // token invalidated server-side), force-refresh App Check once and retry the generation.
         return try {
             executeModelWithFallback(
                 prompt = prompt,
@@ -303,19 +286,25 @@ class ClinEdgeAiTutorService {
                 onPartial = onPartial
             )
         } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                Log.e(TAG, "AI Tutor generation timed out", e)
+                throw IllegalStateException("AI Tutor timed out after 60 seconds. Please tap Retry.", e)
+            }
             throw e
         } catch (e: Exception) {
             if (!isAppCheckError(e)) {
+                Log.e(TAG, "Firebase AI generation failed", e)
                 throw mapFriendlyError(e)
             }
-            Log.w(TAG, "AI call rejected App Check token (${e.message}); forcing App Check token refresh and retrying once.")
-            resetAppCheckWarmupState(e.message)
-            onStatus("Refreshing security token...")
-            val retryRefreshError = ensureValidAppCheckToken(forceRefresh = true)
-            if (retryRefreshError != null) {
-                Log.e(TAG, "Force-refresh after invalid App Check token failed", retryRefreshError)
-                throw buildAppCheckDiagnosticError(retryRefreshError)
+
+            Log.w(TAG, "App Check error on first attempt (${e.message}); attempting one force-refresh retry.")
+            onStatus("Refreshing app verification token...")
+            val refreshErr = tryForceRefreshAppCheckToken()
+            if (refreshErr != null) {
+                Log.e(TAG, "App Check force-refresh failed", refreshErr)
+                throw buildAppCheckDiagnosticError(refreshErr)
             }
+
             try {
                 executeModelWithFallback(
                     prompt = prompt,
@@ -325,8 +314,12 @@ class ClinEdgeAiTutorService {
                     onPartial = onPartial
                 )
             } catch (retryErr: CancellationException) {
+                if (retryErr is TimeoutCancellationException) {
+                    throw IllegalStateException("AI Tutor timed out after 60 seconds. Please tap Retry.", retryErr)
+                }
                 throw retryErr
             } catch (retryErr: Exception) {
+                Log.e(TAG, "Firebase AI retry after App Check refresh failed", retryErr)
                 if (isAppCheckError(retryErr)) {
                     throw buildAppCheckDiagnosticError(retryErr)
                 }
@@ -335,30 +328,23 @@ class ClinEdgeAiTutorService {
         }
     }
 
-    private suspend fun ensureValidAppCheckToken(forceRefresh: Boolean): Exception? {
+    private suspend fun tryForceRefreshAppCheckToken(): Exception? {
         return try {
-            val tokenResult = withTimeout(APP_CHECK_PREFLIGHT_TIMEOUT_MS) {
-                FirebaseAppCheck.getInstance().getAppCheckToken(forceRefresh).await()
+            val tokenResult = withTimeout(APP_CHECK_RETRY_REFRESH_TIMEOUT_MS) {
+                FirebaseAppCheck.getInstance().getAppCheckToken(true).await()
             }
             if (tokenResult.token.isBlank()) {
-                IllegalStateException("App Check returned an empty attestation token.")
+                IllegalStateException("App Check returned an empty token.")
             } else {
-                markAppCheckWarmedUp()
                 null
             }
         } catch (e: CancellationException) {
             if (e is TimeoutCancellationException) {
-                Log.e(TAG, "App Check attestation timed out after ${APP_CHECK_PREFLIGHT_TIMEOUT_MS}ms", e)
-                IllegalStateException(
-                    "Security verification timed out on this network. Disable any VPN/ad-blocker or switch network and tap Retry.",
-                    e
-                )
+                IllegalStateException("App verification timed out on this network.", e)
             } else {
                 throw e
             }
         } catch (e: Exception) {
-            resetAppCheckWarmupState(e.message)
-            Log.w(TAG, "App Check getAppCheckToken(forceRefresh=$forceRefresh) failed: ${e.message}")
             e
         }
     }
@@ -378,26 +364,24 @@ class ClinEdgeAiTutorService {
                 onPartial = onPartial
             )
         } catch (e: CancellationException) {
-            throw e
+            if (e is TimeoutCancellationException) {
+                Log.w(TAG, "Primary stream timed out; falling back to direct request", e)
+                onStatus("Switching to direct AI response...")
+                runUnaryWithFallback(prompt, primaryModel, fallbackModel, onStatus)
+            } else {
+                throw e
+            }
         } catch (primaryErr: FirstTokenStalledException) {
-            Log.w(TAG, "Primary SSE stalled before first token; trying direct unary request", primaryErr)
-            onStatus("Switching to fast direct response...")
-            runUnaryWithFallback(prompt, primaryModel, fallbackModel)
+            Log.w(TAG, "Primary SSE stalled before first token; trying direct request", primaryErr)
+            onStatus("Switching to direct AI response...")
+            runUnaryWithFallback(prompt, primaryModel, fallbackModel, onStatus)
         } catch (primaryErr: Exception) {
-            val msg = primaryErr.message.orEmpty()
-            val shouldTryFallbackModel = msg.contains("not found", ignoreCase = true) ||
-                msg.contains("not supported", ignoreCase = true) ||
-                msg.contains("404", ignoreCase = true) ||
-                msg.contains("overloaded", ignoreCase = true) ||
-                msg.contains("503", ignoreCase = true) ||
-                msg.contains("unavailable", ignoreCase = true)
-            if (!shouldTryFallbackModel) {
-                Log.e(TAG, "Primary AI request failed", primaryErr)
+            if (isAppCheckError(primaryErr) || isNetworkError(primaryErr)) {
                 throw primaryErr
             }
-            Log.w(TAG, "Primary model unavailable ($msg); falling back to $FALLBACK_MODEL_NAME")
+            Log.w(TAG, "Primary stream failed (${primaryErr.message}); trying direct & backup model", primaryErr)
             onStatus("Connecting to backup AI model...")
-            runUnaryWithFallback(prompt, fallbackModel, null)
+            runUnaryWithFallback(prompt, fallbackModel, primaryModel, onStatus)
         }
     }
 
@@ -421,7 +405,11 @@ class ClinEdgeAiTutorService {
                     }
                 }
             } catch (e: CancellationException) {
-                throw e
+                if (e is TimeoutCancellationException) {
+                    streamError = e
+                } else {
+                    throw e
+                }
             } catch (e: Throwable) {
                 streamError = e
             } finally {
@@ -429,7 +417,6 @@ class ClinEdgeAiTutorService {
             }
         }
 
-        // Wait up to FIRST_TOKEN_WATCHDOG_MS for the very first visible chunk
         val firstDelta = try {
             withTimeout(FIRST_TOKEN_WATCHDOG_MS) {
                 chunkChannel.receiveCatching().getOrNull()
@@ -441,14 +428,16 @@ class ClinEdgeAiTutorService {
 
         if (firstDelta == null) {
             producer.join()
-            streamError?.let { throw it }
-            throw IllegalStateException("AI Tutor returned an empty response. Please retry.")
+            streamError?.let { err ->
+                if (err is Exception) throw err
+                throw IllegalStateException(err.message ?: "AI stream failed.", err)
+            }
+            throw IllegalStateException("AI Tutor returned an empty response.")
         }
 
         accumulated.append(firstDelta)
         onPartial(accumulated.toString())
 
-        // Drain all remaining streamed chunks
         for (delta in chunkChannel) {
             accumulated.append(delta)
             onPartial(accumulated.toString())
@@ -456,8 +445,11 @@ class ClinEdgeAiTutorService {
         producer.join()
 
         if (accumulated.isBlank()) {
-            streamError?.let { throw it }
-            throw IllegalStateException("AI Tutor returned an empty response. Please retry.")
+            streamError?.let { err ->
+                if (err is Exception) throw err
+                throw IllegalStateException(err.message ?: "AI stream failed.", err)
+            }
+            throw IllegalStateException("AI Tutor returned an empty response.")
         }
         accumulated.toString()
     }
@@ -465,75 +457,110 @@ class ClinEdgeAiTutorService {
     private suspend fun runUnaryWithFallback(
         prompt: String,
         firstModel: GenerativeModel,
-        secondModel: GenerativeModel?
+        secondModel: GenerativeModel?,
+        onStatus: suspend (String) -> Unit
     ): String {
+        var firstError: Exception? = null
         try {
-            val response = withTimeout(UNARY_FALLBACK_TIMEOUT_MS) {
+            val response = withTimeout(UNARY_TIMEOUT_MS) {
                 firstModel.generateContent(prompt)
             }
             val text = response.text?.trim().orEmpty()
             if (text.isNotBlank()) return text
+            firstError = IllegalStateException("AI Tutor returned an empty response.")
         } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (secondModel == null || isAppCheckError(e)) {
+            if (e is TimeoutCancellationException) {
+                firstError = IllegalStateException("AI request timed out after 60 seconds.", e)
+            } else {
                 throw e
             }
-            Log.w(TAG, "Direct unary request failed on primary; trying backup model: ${e.message}")
+        } catch (e: Exception) {
+            if (secondModel == null || isAppCheckError(e) || isNetworkError(e)) {
+                throw e
+            }
+            firstError = e
+            Log.w(TAG, "Direct AI request failed (${e.message}); trying secondary model")
         }
 
         if (secondModel != null) {
+            onStatus("Trying backup AI model...")
             try {
-                val response = withTimeout(UNARY_FALLBACK_TIMEOUT_MS) {
+                val response = withTimeout(UNARY_TIMEOUT_MS) {
                     secondModel.generateContent(prompt)
                 }
                 val text = response.text?.trim().orEmpty()
                 if (text.isNotBlank()) return text
             } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) {
+                    throw IllegalStateException("AI Tutor timed out after 60 seconds. Please tap Retry.", e)
+                }
                 throw e
             } catch (e: Exception) {
                 throw e
             }
         }
-        throw IllegalStateException("AI Tutor returned an empty response. Please tap Retry.")
+        throw firstError ?: IllegalStateException("AI Tutor returned an empty response. Please tap Retry.")
     }
 
     private fun isAppCheckError(e: Throwable): Boolean {
-        val raw = e.message.orEmpty()
-        return raw.contains("App Check", ignoreCase = true) ||
+        val raw = collectErrorMessages(e)
+        return raw.contains("app check", ignoreCase = true) ||
             raw.contains("attestation", ignoreCase = true) ||
             raw.contains("recaptcha", ignoreCase = true) ||
-            raw.contains("403")
+            raw.contains("firebase app check token is invalid", ignoreCase = true)
+    }
+
+    private fun isNetworkError(e: Throwable): Boolean {
+        val raw = collectErrorMessages(e)
+        return raw.contains("unable to resolve host", ignoreCase = true) ||
+            raw.contains("failed to connect", ignoreCase = true) ||
+            raw.contains("network is unreachable", ignoreCase = true) ||
+            raw.contains("no address associated with hostname", ignoreCase = true)
+    }
+
+    private fun collectErrorMessages(e: Throwable): String {
+        val sb = StringBuilder()
+        var cur: Throwable? = e
+        var depth = 0
+        while (cur != null && depth < 5) {
+            val m = cur.message?.trim().orEmpty()
+            if (m.isNotEmpty()) {
+                if (sb.isNotEmpty()) sb.append(" | ")
+                sb.append(m)
+            }
+            cur = cur.cause
+            depth++
+        }
+        return sb.toString()
     }
 
     private fun buildAppCheckDiagnosticError(e: Exception): Exception {
-        val raw = e.message.orEmpty().trim()
-        val detail = if (raw.isNotBlank()) " ($raw)" else ""
-        val hint = if (BuildConfig.DEBUG) {
-            "App Check attestation failed$detail. Check your network/VPN, ensure Google Play Services is up to date, and verify reCAPTCHA Enterprise risk threshold (or debug token) in Firebase Console -> App Check."
-        } else {
-            "App verification failed$detail. Ensure Google Play Services is updated, disable any VPN/ad-blocker, and tap Retry."
-        }
-        return IllegalStateException(hint, e)
+        val detail = collectErrorMessages(e).take(220)
+        val mode = activeAppCheckProviderMode.ifBlank { "uninitialized" }
+        val suffix = if (detail.isNotBlank()) ": $detail" else ""
+        return IllegalStateException(
+            "App verification failed ($mode)$suffix. Disable any VPN/ad-blocker, ensure Google Play Services is updated, and tap Retry.",
+            e
+        )
     }
 
     private fun mapFriendlyError(e: Exception): Exception {
         if (e is TimeoutCancellationException) {
             return IllegalStateException(
-                "AI response timed out on your connection. Please tap Retry.",
+                "AI Tutor timed out after 60 seconds. Please tap Retry.",
                 e
             )
         }
-        val raw = e.message.orEmpty()
         return when {
             isAppCheckError(e) -> buildAppCheckDiagnosticError(e)
-            raw.contains("Unable to resolve host", ignoreCase = true) ||
-                raw.contains("Failed to connect", ignoreCase = true) ->
-                IllegalStateException(
-                    "No stable internet connection. Check mobile data/Wi-Fi and tap Retry.",
-                    e
-                )
-            else -> e
+            isNetworkError(e) -> IllegalStateException(
+                "No stable internet connection. Check mobile data/Wi-Fi and tap Retry.",
+                e
+            )
+            else -> {
+                val detail = collectErrorMessages(e).take(260)
+                if (detail.isNotBlank()) IllegalStateException(detail, e) else e
+            }
         }
     }
 

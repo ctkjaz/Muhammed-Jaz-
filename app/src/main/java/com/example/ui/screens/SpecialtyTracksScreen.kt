@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PregnantWoman
@@ -87,6 +88,7 @@ fun SpecialtyTracksScreen(
     onOpenIbqHubCategory: (IbqCategory) -> Unit,
     onOpenFlashcardStudio: () -> Unit,
     onOpenClinicalCases: () -> Unit = {},
+    onOpenDrugLabStudio: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -313,6 +315,14 @@ fun SpecialtyTracksScreen(
                                 subtitle = "10 multi-step bedside scenarios with live evolving vitals & pearls",
                                 onClick = onOpenClinicalCases,
                                 testTag = "specialty_tool_clinical_cases"
+                            )
+
+                            LinkedToolActionRow(
+                                icon = Icons.Filled.Medication,
+                                title = "Pocket Drug, Antidote & Panic Lab Studio",
+                                subtitle = "${com.example.data.model.DrugAndCriticalLabCatalog.HIGH_ALERT_DRUGS.size} High-Alert ICU Drugs, ${com.example.data.model.DrugAndCriticalLabCatalog.CRITICAL_LAB_VALUES.size} Critical Lab Thresholds & Rapid Quiz",
+                                onClick = onOpenDrugLabStudio,
+                                testTag = "specialty_tool_drug_lab_studio"
                             )
 
                             LinkedToolActionRow(

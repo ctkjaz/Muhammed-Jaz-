@@ -925,9 +925,10 @@ class RrbNursingLogicTest {
             val rrbQuestions = repo.observeQuestionsForExam(PlatformCatalogDefaults.EXAM_RRB_NURSING).first()
             val norcetQuestions = repo.observeQuestionsForExam(PlatformCatalogDefaults.EXAM_AIIMS_NORCET).first()
 
-            // All 1,223 baseline RRB questions + 8,000 subject practice + 500 predicted mocks + 15 clinical image spotters
+            // All 1,223 baseline RRB questions + 8,000 subject practice + 500 predicted mocks + 250 pharma/ICU expansion + 15 clinical image spotters
             val spotterCount = ClinicalSpotterCatalog.builtinSpotterQuestions().size
-            assertEquals(1223 + 8000 + 500 + spotterCount, rrbQuestions.size)
+            assertEquals(1223 + 8000 + 500 + 250 + spotterCount, rrbQuestions.size)
+            assertEquals(250, rrbQuestions.count { it.id.startsWith("PH_EXP_") })
             assertEquals(spotterCount, rrbQuestions.count { it.question.isImageBased })
             assertTrue(rrbQuestions.count { it.question.isPredictedMock } == 500)
 
@@ -938,6 +939,7 @@ class RrbNursingLogicTest {
             assertEquals(320, baselineNorcet.size)
             assertEquals(300, expansionNorcet.size)
             assertEquals(620, dedicatedNorcet.size)
+            assertEquals(250, norcetQuestions.count { it.id.startsWith("PH_EXP_") })
             assertTrue(norcetQuestions.size > 9000)
             assertTrue(norcetQuestions.none { it.question.subject == "Railways" })
 
