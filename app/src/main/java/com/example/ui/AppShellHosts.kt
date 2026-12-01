@@ -374,6 +374,8 @@ internal fun ClinEdgeActiveSessionHost(vm: MainViewModel) {
                 onDismissNextSection = vm::dismissCbtNextSection,
                 onConfirmNextSection = vm::confirmCbtNextSection,
                 onDismissSectionNotice = vm::dismissCbtSectionNotice,
+                onToggleConfidence = vm::cbtToggleConfidence,
+                onDrillMistakeQuestions = vm::startCbtTimeSinkDrill,
                 timerStateFlow = vm.sessionTimerState
             )
         }
@@ -1131,6 +1133,7 @@ private fun StatsTabHost(vm: MainViewModel) {
     val examReadiness by vm.examReadiness.collectAsStateWithLifecycle()
     val studyGoal by vm.studyGoalState.collectAsStateWithLifecycle()
     val gamificationState by vm.gamificationState.collectAsStateWithLifecycle()
+    val cbtPacingTrends by vm.cbtPacingTrends.collectAsStateWithLifecycle()
 
     StatsScreen(
         state = state,
@@ -1145,7 +1148,8 @@ private fun StatsTabHost(vm: MainViewModel) {
             vm.openSubjectChapters(subjectCode)
         },
         gamificationState = gamificationState,
-        studyGoal = studyGoal
+        studyGoal = studyGoal,
+        cbtPacingTrends = cbtPacingTrends
     )
 }
 

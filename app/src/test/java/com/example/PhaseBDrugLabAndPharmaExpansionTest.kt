@@ -167,8 +167,8 @@ class PhaseBDrugLabAndPharmaExpansionTest {
     }
 
     @Test
-    fun pharmaIcuExpansion_projectsVirtuallyIntoAllExamsWithoutPyqLeakageAndSeedVersionIs14() {
-        assertEquals(14, NursingPrepRepository.CURRENT_SEED_VERSION)
+    fun pharmaIcuExpansion_projectsVirtuallyIntoAllExamsWithoutPyqLeakageAndSeedVersionIs14OrHigher() {
+        assertTrue(NursingPrepRepository.CURRENT_SEED_VERSION >= 14)
         assertTrue(PlatformCatalogDefaults.isVirtualSharedBankId("PH_EXP_001"))
 
         val sampleQuestion = Question(

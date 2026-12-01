@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CategoryStat
+import com.example.data.model.CbtPacingTrendSummary
 import com.example.data.model.DailyStudyGoalState
 import com.example.data.model.ExamReadinessSummary
 import com.example.data.model.GamificationState
@@ -53,6 +54,7 @@ import com.example.ui.components.ExamReadinessCard
 import com.example.ui.components.GamificationHubCard
 import com.example.ui.components.MetricTile
 import com.example.ui.components.QuestionSummaryCard
+import com.example.ui.components.StatsCbtPacingTrendsCard
 import com.example.ui.components.sharePlainText
 import com.example.ui.theme.AmoledBorder
 import com.example.ui.theme.EditorialBannerKpiAccent
@@ -80,7 +82,8 @@ fun StatsScreen(
     streakDays: Int = 0,
     onPracticeSubject: ((String) -> Unit)? = null,
     gamificationState: GamificationState = GamificationState(),
-    studyGoal: DailyStudyGoalState = DailyStudyGoalState()
+    studyGoal: DailyStudyGoalState = DailyStudyGoalState(),
+    cbtPacingTrends: CbtPacingTrendSummary = CbtPacingTrendSummary()
 ) {
     var confirmReset by remember { mutableStateOf(false) }
     val editorial = MaterialTheme.editorialColors
@@ -218,6 +221,10 @@ fun StatsScreen(
                     gamification = gamificationState,
                     studyGoal = studyGoal
                 )
+            }
+
+            item(key = "cbt_pacing_leak_trends") {
+                StatsCbtPacingTrendsCard(summary = cbtPacingTrends)
             }
 
             // Accuracy Per Question Category

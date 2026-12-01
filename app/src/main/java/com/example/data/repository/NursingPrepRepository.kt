@@ -353,6 +353,12 @@ class NursingPrepRepository(
             val pharmaIcuExpansion = loadAssetQuestions("pharma_icu_expansion.json")
             insertQuestionBatch(pharmaIcuExpansion, baseSortOrder = 35000)
 
+            val rrbPyqExpansion = loadAssetQuestions("rrb_pyq_expansion.json")
+            insertQuestionBatch(rrbPyqExpansion, baseSortOrder = 38000)
+
+            val predictedMockExpansion = loadAssetQuestions("predicted_mock_expansion.json")
+            insertQuestionBatch(predictedMockExpansion, baseSortOrder = 41000)
+
             if (needsQuestions || needsRrbLinks) {
                 val rrbBaseLinks = rrbQuestions.mapIndexed { index, q ->
                     ExamQuestionLinkEntity(
@@ -365,7 +371,18 @@ class NursingPrepRepository(
                         examShift = q.examShift
                     )
                 }
-                rrbBaseLinks.chunked(500).forEach { chunk ->
+                val expansionRrbLinks = rrbPyqExpansion.mapIndexed { index, q ->
+                    ExamQuestionLinkEntity(
+                        examId = PlatformCatalogDefaults.EXAM_RRB_NURSING,
+                        questionId = q.id,
+                        sectionId = PlatformCatalogDefaults.sectionIdForRrbSubject(q.subject),
+                        sortOrder = 2000 + index,
+                        isPyqForExam = true,
+                        examYear = q.examYear,
+                        examShift = q.examShift
+                    )
+                }
+                (rrbBaseLinks + expansionRrbLinks).chunked(500).forEach { chunk ->
                     dao.upsertExamQuestionLinks(chunk)
                 }
             }
@@ -564,7 +581,7 @@ class NursingPrepRepository(
     }
 
     companion object {
-        const val CURRENT_SEED_VERSION = 14
+        const val CURRENT_SEED_VERSION = 15
     }
 
     suspend fun loadFlashcards(): List<Flashcard> = withContext(Dispatchers.IO) {

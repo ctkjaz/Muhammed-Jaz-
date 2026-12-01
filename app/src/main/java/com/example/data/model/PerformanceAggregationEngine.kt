@@ -10,7 +10,8 @@ import androidx.compose.runtime.Immutable
 @Immutable
 data class SessionTimerState(
     val remainingSeconds: Int = 0,
-    val sectionRemainingSeconds: Int = 0
+    val sectionRemainingSeconds: Int = 0,
+    val currentQuestionElapsedSeconds: Int = 0
 )
 
 /**

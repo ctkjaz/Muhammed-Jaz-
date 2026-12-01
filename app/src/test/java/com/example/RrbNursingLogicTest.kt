@@ -925,14 +925,16 @@ class RrbNursingLogicTest {
             val rrbQuestions = repo.observeQuestionsForExam(PlatformCatalogDefaults.EXAM_RRB_NURSING).first()
             val norcetQuestions = repo.observeQuestionsForExam(PlatformCatalogDefaults.EXAM_AIIMS_NORCET).first()
 
-            // All 1,223 baseline RRB questions + 8,000 subject practice + 500 predicted mocks + 250 pharma/ICU expansion + 15 clinical image spotters
+            // All 1,223 baseline RRB + 180 RRB PYQ expansion + 8,000 subject practice + 500 baseline predicted mocks + 120 predicted mock expansion + 250 pharma/ICU + 15 clinical image spotters
             val spotterCount = ClinicalSpotterCatalog.builtinSpotterQuestions().size
-            assertEquals(1223 + 8000 + 500 + 250 + spotterCount, rrbQuestions.size)
+            assertEquals(1223 + 180 + 8000 + 500 + 120 + 250 + spotterCount, rrbQuestions.size)
+            assertEquals(180, rrbQuestions.count { it.id.startsWith("RRB_EXP_") })
+            assertEquals(120, rrbQuestions.count { it.id.startsWith("PM_EXP_") })
             assertEquals(250, rrbQuestions.count { it.id.startsWith("PH_EXP_") })
             assertEquals(spotterCount, rrbQuestions.count { it.question.isImageBased })
-            assertTrue(rrbQuestions.count { it.question.isPredictedMock } == 500)
+            assertEquals(500 + 120, rrbQuestions.count { it.question.isPredictedMock })
 
-            // NORCET contains all 320 baseline N_* questions + 300 N_EXP_* expansion PYQs + shared Nursing & GK/Aptitude (excluding Railways)
+            // NORCET contains all 320 baseline N_* questions + 300 N_EXP_* expansion PYQs + shared Nursing & GK/Aptitude (excluding Railways and RRB_EXP_ PYQs)
             val dedicatedNorcet = norcetQuestions.filter { it.id.startsWith("N_") }
             val baselineNorcet = dedicatedNorcet.filterNot { it.id.startsWith("N_EXP_") }
             val expansionNorcet = dedicatedNorcet.filter { it.id.startsWith("N_EXP_") }
@@ -940,6 +942,8 @@ class RrbNursingLogicTest {
             assertEquals(300, expansionNorcet.size)
             assertEquals(620, dedicatedNorcet.size)
             assertEquals(250, norcetQuestions.count { it.id.startsWith("PH_EXP_") })
+            assertEquals(120, norcetQuestions.count { it.id.startsWith("PM_EXP_") })
+            assertTrue(norcetQuestions.none { it.id.startsWith("RRB_EXP_") })
             assertTrue(norcetQuestions.size > 9000)
             assertTrue(norcetQuestions.none { it.question.subject == "Railways" })
 

@@ -50,6 +50,10 @@ import com.example.data.update.AppUpdateStatus
 import com.example.data.update.AppUpdateUiState
 import com.example.data.model.AccountSessionLogic
 import com.example.data.model.CategoryStat
+import com.example.data.model.CbtConfidenceTag
+import com.example.data.model.CbtLeakAnalyticsEngine
+import com.example.data.model.CbtPacingTrendSummary
+import com.example.data.model.CbtStrategyReport
 import com.example.data.model.DailyStudyGoalState
 import com.example.data.model.DifficultyFilter
 import com.example.data.model.Exam
@@ -256,7 +260,10 @@ data class CbtSessionState(
     val showSectionAdvanceConfirm: Boolean = false,
     val sectionAutoAdvanceNotice: String? = null,
     val grandTestId: String? = null,
-    val grandTestExamId: String? = null
+    val grandTestExamId: String? = null,
+    val confidenceTags: Map<Int, CbtConfidenceTag> = emptyMap(),
+    val timeSpentSecondsByIndex: Map<Int, Int> = emptyMap(),
+    val strategyReport: CbtStrategyReport? = null
 ) {
     val hasSectionLock: Boolean
         get() = sectionSize > 0 && sectionDurationSeconds > 0 && questions.size > sectionSize
@@ -762,9 +769,22 @@ class MainViewModel(
     private val _cbtSession = MutableStateFlow<CbtSessionState?>(null)
     val cbtSession: StateFlow<CbtSessionState?> = _cbtSession.asStateFlow()
 
-    /** Isolated 1-second session countdown flow — never recomposes full screen or app shell. */
+    /** Isolated 1-second session countdown & per-question stopwatch flow — never recomposes full screen or app shell. */
     private val _sessionTimerState = MutableStateFlow(SessionTimerState())
     val sessionTimerState: StateFlow<SessionTimerState> = _sessionTimerState.asStateFlow()
+
+    private val cbtQuestionElapsedSeconds = mutableMapOf<Int, Int>()
+
+    val cbtPacingTrends: StateFlow<CbtPacingTrendSummary> = combine(
+        settings.cbtTelemetryHistory,
+        activeExamId
+    ) { records, examId ->
+        CbtLeakAnalyticsEngine.summarizeHistory(records = records, examId = examId)
+    }.flowOn(Dispatchers.Default).distinctUntilChanged().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = CbtPacingTrendSummary()
+    )
 
     /**
      * Public boolean StateFlow indicating whether Practice or CBT is active.
@@ -3392,9 +3412,11 @@ class MainViewModel(
         val activeNeg = negativeMarksOverride
             ?: activeExam?.negativeMarks
             ?: PlatformCatalogDefaults.negativeMarksForExam(settings.activeExamId.value)
+        cbtQuestionElapsedSeconds.clear()
         _sessionTimerState.value = SessionTimerState(
             remainingSeconds = totalSec,
-            sectionRemainingSeconds = sectionDurationSec
+            sectionRemainingSeconds = sectionDurationSec,
+            currentQuestionElapsedSeconds = 0
         )
         _cbtSession.value = CbtSessionState(
             title = title,
@@ -3412,9 +3434,7 @@ class MainViewModel(
             currentSectionIndex = 0,
             sectionRemainingSeconds = sectionDurationSec
         )
-        if (hasCountdown) {
-            startCbtTimer()
-        }
+        startCbtTimer()
     }
 
     private fun startCbtTimer() {
@@ -3423,15 +3443,26 @@ class MainViewModel(
             while (true) {
                 delay(1000L)
                 val current = _cbtSession.value ?: break
-                if (!current.hasCountdown || current.isSubmitted || current.showTimeoutDialog) break
+                if (current.isSubmitted || current.showTimeoutDialog) break
 
                 val timerSnapshot = _sessionTimerState.value
+                val nextQuestionElapsed = (cbtQuestionElapsedSeconds[current.currentIndex] ?: 0) + 1
+                cbtQuestionElapsedSeconds[current.currentIndex] = nextQuestionElapsed
+
+                if (!current.hasCountdown) {
+                    _sessionTimerState.value = timerSnapshot.copy(
+                        currentQuestionElapsedSeconds = nextQuestionElapsed
+                    )
+                    continue
+                }
+
                 if (current.hasSectionLock) {
                     val nextSectionSec = (timerSnapshot.sectionRemainingSeconds - 1).coerceAtLeast(0)
                     val nextTotalSec = (timerSnapshot.remainingSeconds - 1).coerceAtLeast(0)
                     _sessionTimerState.value = SessionTimerState(
                         remainingSeconds = nextTotalSec,
-                        sectionRemainingSeconds = nextSectionSec
+                        sectionRemainingSeconds = nextSectionSec,
+                        currentQuestionElapsedSeconds = nextQuestionElapsed
                     )
                     if (nextSectionSec == 0) {
                         if (!current.isLastSection) {
@@ -3445,7 +3476,8 @@ class MainViewModel(
                                     remainingSeconds = 0,
                                     sectionRemainingSeconds = 0,
                                     showSectionAdvanceConfirm = false,
-                                    showTimeoutDialog = true
+                                    showTimeoutDialog = true,
+                                    timeSpentSecondsByIndex = cbtQuestionElapsedSeconds.toMap()
                                 )
                             }
                             break
@@ -3455,10 +3487,17 @@ class MainViewModel(
                     val nextSec = (timerSnapshot.remainingSeconds - 1).coerceAtLeast(0)
                     _sessionTimerState.value = SessionTimerState(
                         remainingSeconds = nextSec,
-                        sectionRemainingSeconds = 0
+                        sectionRemainingSeconds = 0,
+                        currentQuestionElapsedSeconds = nextQuestionElapsed
                     )
                     if (nextSec == 0) {
-                        _cbtSession.update { it?.copy(remainingSeconds = 0, showTimeoutDialog = true) }
+                        _cbtSession.update {
+                            it?.copy(
+                                remainingSeconds = 0,
+                                showTimeoutDialog = true,
+                                timeSpentSecondsByIndex = cbtQuestionElapsedSeconds.toMap()
+                            )
+                        }
                         break
                     }
                 }
@@ -3489,7 +3528,8 @@ class MainViewModel(
         }
         _sessionTimerState.value = SessionTimerState(
             remainingSeconds = syncedTotalRemaining,
-            sectionRemainingSeconds = session.sectionDurationSeconds
+            sectionRemainingSeconds = session.sectionDurationSeconds,
+            currentQuestionElapsedSeconds = cbtQuestionElapsedSeconds[nextStartIdx] ?: 0
         )
         _cbtSession.value = session.copy(
             currentSectionIndex = nextSectionIdx,
@@ -3498,7 +3538,8 @@ class MainViewModel(
             sectionRemainingSeconds = session.sectionDurationSeconds,
             remainingSeconds = syncedTotalRemaining,
             showSectionAdvanceConfirm = false,
-            sectionAutoAdvanceNotice = notice
+            sectionAutoAdvanceNotice = notice,
+            timeSpentSecondsByIndex = cbtQuestionElapsedSeconds.toMap()
         )
     }
 
@@ -3544,6 +3585,20 @@ class MainViewModel(
         }
     }
 
+    fun cbtToggleConfidence(tag: CbtConfidenceTag) {
+        _cbtSession.update { sess ->
+            sess?.let {
+                val existing = it.confidenceTags[it.currentIndex]
+                val nextTags = if (existing == tag) {
+                    it.confidenceTags - it.currentIndex
+                } else {
+                    it.confidenceTags + (it.currentIndex to tag)
+                }
+                it.copy(confidenceTags = nextTags)
+            }
+        }
+    }
+
     fun cbtMoveTo(index: Int) {
         _cbtSession.update { sess ->
             sess?.let {
@@ -3556,7 +3611,14 @@ class MainViewModel(
                 } else {
                     it.paletteStatuses
                 }
-                it.copy(currentIndex = safeIdx, paletteStatuses = nextStatus)
+                _sessionTimerState.update { t ->
+                    t.copy(currentQuestionElapsedSeconds = cbtQuestionElapsedSeconds[safeIdx] ?: 0)
+                }
+                it.copy(
+                    currentIndex = safeIdx,
+                    paletteStatuses = nextStatus,
+                    timeSpentSecondsByIndex = cbtQuestionElapsedSeconds.toMap()
+                )
             }
         }
     }
@@ -3574,17 +3636,26 @@ class MainViewModel(
             } else {
                 updatedStatuses
             }
+            _sessionTimerState.update { t ->
+                t.copy(currentQuestionElapsedSeconds = cbtQuestionElapsedSeconds[nextIdx] ?: 0)
+            }
             _cbtSession.value = sess.copy(
                 currentIndex = nextIdx,
-                paletteStatuses = finalStatuses
+                paletteStatuses = finalStatuses,
+                timeSpentSecondsByIndex = cbtQuestionElapsedSeconds.toMap()
             )
         } else if (sess.hasSectionLock && !sess.isLastSection) {
             _cbtSession.value = sess.copy(
                 paletteStatuses = updatedStatuses,
-                showSectionAdvanceConfirm = true
+                showSectionAdvanceConfirm = true,
+                timeSpentSecondsByIndex = cbtQuestionElapsedSeconds.toMap()
             )
         } else {
-            _cbtSession.value = sess.copy(paletteStatuses = updatedStatuses, showSubmitConfirm = true)
+            _cbtSession.value = sess.copy(
+                paletteStatuses = updatedStatuses,
+                showSubmitConfirm = true,
+                timeSpentSecondsByIndex = cbtQuestionElapsedSeconds.toMap()
+            )
         }
     }
 
@@ -3601,12 +3672,19 @@ class MainViewModel(
             } else {
                 updatedStatuses
             }
+            _sessionTimerState.update { t ->
+                t.copy(currentQuestionElapsedSeconds = cbtQuestionElapsedSeconds[nextIdx] ?: 0)
+            }
             _cbtSession.value = sess.copy(
                 currentIndex = nextIdx,
-                paletteStatuses = finalStatuses
+                paletteStatuses = finalStatuses,
+                timeSpentSecondsByIndex = cbtQuestionElapsedSeconds.toMap()
             )
         } else {
-            _cbtSession.value = sess.copy(paletteStatuses = updatedStatuses)
+            _cbtSession.value = sess.copy(
+                paletteStatuses = updatedStatuses,
+                timeSpentSecondsByIndex = cbtQuestionElapsedSeconds.toMap()
+            )
         }
     }
 
@@ -3642,11 +3720,27 @@ class MainViewModel(
         val netScore = right - (wrong * sess.negativeMarks)
         val attempted = right + wrong
         val acc = if (attempted > 0) ((right.toFloat() / attempted) * 100f).toInt() else 0
+        val finalTimeMap = cbtQuestionElapsedSeconds.toMap()
+        val strategyReport = CbtLeakAnalyticsEngine.analyzeSession(
+            questions = sess.questions,
+            selectedAnswers = sess.selectedAnswers,
+            timeSpentByIndex = finalTimeMap,
+            confidenceByIndex = sess.confidenceTags,
+            negativeMarks = sess.negativeMarks
+        )
+        val telemetryRecord = CbtLeakAnalyticsEngine.buildHistoryRecord(
+            report = strategyReport,
+            examId = sess.grandTestExamId ?: settings.activeExamId.value,
+            title = sess.title
+        )
+        settings.addCbtTelemetryRecord(telemetryRecord)
 
         _cbtSession.value = sess.copy(
             isSubmitted = true,
             showSubmitConfirm = false,
-            showTimeoutDialog = false
+            showTimeoutDialog = false,
+            timeSpentSecondsByIndex = finalTimeMap,
+            strategyReport = strategyReport
         )
 
         if (batchResults.isNotEmpty()) {
@@ -3721,6 +3815,15 @@ class MainViewModel(
 
     fun setCbtReviewFilter(filter: CbtReviewFilter) {
         _cbtSession.update { it?.copy(reviewFilter = filter) }
+    }
+
+    fun startCbtTimeSinkDrill(questions: List<QuestionItem>, drillTitle: String) {
+        if (questions.isEmpty()) {
+            showMessage("No flagged mistake questions available to drill.")
+            return
+        }
+        exitPracticeOrCbt()
+        startPractice(questions, drillTitle)
     }
 
     // ------------------------------------------------------------------------
@@ -5485,10 +5588,12 @@ class MainViewModel(
 
         stopActiveTimer()
         _practiceSession.value = null
+        cbtQuestionElapsedSeconds.clear()
         val totalSecs = (test.durationMinutes.toInt().coerceIn(5, 240)) * 60
         _sessionTimerState.value = SessionTimerState(
             remainingSeconds = totalSecs,
-            sectionRemainingSeconds = 0
+            sectionRemainingSeconds = 0,
+            currentQuestionElapsedSeconds = 0
         )
         _cbtSession.value = CbtSessionState(
             title = test.title,

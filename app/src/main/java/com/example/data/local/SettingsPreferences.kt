@@ -18,6 +18,8 @@ import com.example.data.model.QuestionOfTheDayCatalog
 import com.example.data.model.RapidRecallCatalog
 import com.example.data.model.SpacedRepetitionLogic
 import com.example.data.model.SrsCardState
+import com.example.data.model.CbtLeakAnalyticsEngine
+import com.example.data.model.CbtTelemetryHistoryRecord
 import com.example.data.model.StudyGoalLogic
 import com.example.data.model.UnfoldingClinicalCasesCatalog
 import kotlin.math.ceil
@@ -220,6 +222,27 @@ class SettingsPreferences(context: Context) {
     fun clearCompletedClinicalCases() {
         prefs.edit().remove(KEY_COMPLETED_CLINICAL_CASES).apply()
         _completedClinicalCaseIds.value = emptySet()
+    }
+
+    private val _cbtTelemetryHistory = MutableStateFlow(
+        CbtLeakAnalyticsEngine.deserializeHistory(
+            prefs.getString(KEY_CBT_TELEMETRY_HISTORY, null)
+        )
+    )
+    val cbtTelemetryHistory: StateFlow<List<CbtTelemetryHistoryRecord>> = _cbtTelemetryHistory.asStateFlow()
+
+    fun addCbtTelemetryRecord(record: CbtTelemetryHistoryRecord) {
+        val updated = (listOf(record) + _cbtTelemetryHistory.value)
+            .sortedByDescending { it.timestampMs }
+            .take(CbtLeakAnalyticsEngine.MAX_STORED_HISTORY_RECORDS)
+        val serialized = CbtLeakAnalyticsEngine.serializeHistory(updated)
+        prefs.edit().putString(KEY_CBT_TELEMETRY_HISTORY, serialized).apply()
+        _cbtTelemetryHistory.value = updated
+    }
+
+    fun clearCbtTelemetryHistory() {
+        prefs.edit().remove(KEY_CBT_TELEMETRY_HISTORY).apply()
+        _cbtTelemetryHistory.value = emptyList()
     }
 
     private fun readDailyFreeQuotaUsed(): Int {
@@ -718,6 +741,7 @@ class SettingsPreferences(context: Context) {
         private const val KEY_QOTD_COMPLETION = "qotd_completion_state"
         private const val KEY_GAMIFICATION_STATE = "gamification_state_v1"
         private const val KEY_COMPLETED_CLINICAL_CASES = "completed_clinical_cases_v1"
+        private const val KEY_CBT_TELEMETRY_HISTORY = "cbt_telemetry_history_v1"
 
         const val DEFAULT_REMINDER_HOUR = 20
         const val DEFAULT_REMINDER_MINUTE = 0

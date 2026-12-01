@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.rrbnursing.kptvmz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 30
-    versionName = "3.7.0"
+    versionCode = 31
+    versionName = "3.8.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

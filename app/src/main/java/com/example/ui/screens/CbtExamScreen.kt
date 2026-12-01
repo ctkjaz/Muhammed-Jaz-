@@ -64,8 +64,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.CbtConfidenceTag
+import com.example.data.model.CbtLeakAnalyticsEngine
+import com.example.data.model.QuestionItem
 import com.example.data.model.ResultShareFormatter
 import com.example.ui.components.AcidLimeProgressBar
+import com.example.ui.components.CbtConfidenceTagBar
+import com.example.ui.components.CbtQuestionStopwatchPill
+import com.example.ui.components.CbtStrategyLeakCard
 import com.example.ui.components.ClinicalQuestionImageCard
 import com.example.ui.components.ImageBasedQuestionBadge
 import com.example.ui.components.MetricTile
@@ -115,6 +121,8 @@ fun CbtExamScreen(
     onDismissNextSection: () -> Unit = {},
     onConfirmNextSection: () -> Unit = {},
     onDismissSectionNotice: () -> Unit = {},
+    onToggleConfidence: (CbtConfidenceTag) -> Unit = {},
+    onDrillMistakeQuestions: (List<QuestionItem>, String) -> Unit = { _, _ -> },
     timerStateFlow: StateFlow<SessionTimerState>? = null,
     modifier: Modifier = Modifier
 ) {
@@ -134,6 +142,7 @@ fun CbtExamScreen(
         CbtResultScreen(
             session = session,
             onChangeFilter = onChangeReviewFilter,
+            onDrillMistakeQuestions = onDrillMistakeQuestions,
             onExit = onExit,
             modifier = modifier
         )
@@ -392,6 +401,10 @@ fun CbtExamScreen(
                                     if (q.isImageBased) {
                                         ImageBasedQuestionBadge()
                                     }
+                                    CbtQuestionStopwatchPill(
+                                        timerStateFlow = timerStateFlow,
+                                        fallbackSeconds = session.timeSpentSecondsByIndex[session.currentIndex] ?: 0
+                                    )
                                 }
 
                                 if (q.isImageBased) {
@@ -455,6 +468,12 @@ fun CbtExamScreen(
                                         }
                                     }
                                 }
+
+                                // Optional 1-tap Confidence Tagging (Sure vs 50/50 Guess)
+                                CbtConfidenceTagBar(
+                                    selectedTag = session.confidenceTags[session.currentIndex],
+                                    onToggleTag = onToggleConfidence
+                                )
                             }
                         }
                     }
@@ -802,11 +821,21 @@ private fun LegendChip(color: Color, text: String, modifier: Modifier = Modifier
 private fun CbtResultScreen(
     session: CbtSessionState,
     onChangeFilter: (CbtReviewFilter) -> Unit,
+    onDrillMistakeQuestions: (List<QuestionItem>, String) -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val editorial = MaterialTheme.editorialColors
     val context = LocalContext.current
+    val strategyReport = remember(session) {
+        session.strategyReport ?: CbtLeakAnalyticsEngine.analyzeSession(
+            questions = session.questions,
+            selectedAnswers = session.selectedAnswers,
+            timeSpentByIndex = session.timeSpentSecondsByIndex,
+            confidenceByIndex = session.confidenceTags,
+            negativeMarks = session.negativeMarks
+        )
+    }
     data class SubjTotals(var total: Int = 0, var right: Int = 0, var wrong: Int = 0)
     var right = 0
     var wrong = 0
@@ -960,6 +989,20 @@ private fun CbtResultScreen(
                 }
             }
 
+            item(key = "cbt_strategy_leak_diagnostics") {
+                CbtStrategyLeakCard(
+                    report = strategyReport,
+                    onDrillTimeSinks = {
+                        val targets = strategyReport.timeSinkWrongIndices.mapNotNull { session.questions.getOrNull(it) }
+                        onDrillMistakeQuestions(targets, "Time-Sink Mistakes (>90s)")
+                    },
+                    onDrillRiskyGuesses = {
+                        val targets = strategyReport.riskyWrongIndices.mapNotNull { session.questions.getOrNull(it) }
+                        onDrillMistakeQuestions(targets, "Missed 50/50 Guesses")
+                    }
+                )
+            }
+
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -1030,6 +1073,37 @@ private fun CbtResultScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 PyqSourceBadge(question = q)
+                                val secSpent = session.timeSpentSecondsByIndex[idx] ?: 0
+                                if (secSpent > 0) {
+                                    val isSink = secSpent > CbtLeakAnalyticsEngine.TIME_SINK_THRESHOLD_SECONDS
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (isSink) SemanticWrongFill else editorial.elevatedSurface,
+                                        border = BorderStroke(1.dp, if (isSink) SemanticWrongFill else editorial.borderSubtle)
+                                    ) {
+                                        Text(
+                                            text = CbtLeakAnalyticsEngine.formatCompactSeconds(secSpent),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                            color = if (isSink) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                session.confidenceTags[idx]?.let { tag ->
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (tag == CbtConfidenceTag.GUESS_50_50) SemanticWarningFill else editorial.acidLimeMuted
+                                    ) {
+                                        Text(
+                                            text = tag.shortLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (tag == CbtConfidenceTag.GUESS_50_50) PureWhite else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                             }
                             Text(
                                 text = when {
